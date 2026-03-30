@@ -164,5 +164,17 @@ class Linker(commands.Cog):
         
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
+    @app_commands.command(name="unlink", description="Unlink your connected Rugplay account")
+    async def unlink_cmd(self, interaction: discord.Interaction):
+        users = get_linked_users()
+        user_id_str = str(interaction.user.id)
+        if user_id_str in users:
+            del users[user_id_str]
+            save_linked_users(users)
+            await interaction.response.send_message("✅ | Successfully unlinked your Rugplay account from Discord.", ephemeral=True)
+            await log_event(self.bot, f"{interaction.user} ({interaction.user.id}) unlinked their Rugplay account.")
+        else:
+            await interaction.response.send_message("⚠️ | You don't have a linked Rugplay account.", ephemeral=True)
+
 async def setup(bot):
     await bot.add_cog(Linker(bot))
