@@ -42,7 +42,7 @@ class Debug(commands.Cog):
     @app_commands.command(name="admin", description="Admin toolkit")
     @app_commands.describe(
         action="Action to perform",
-        target="User Discord ID or Rugplay Username (for ban/balance/cashout)",
+        target="User Discord ID, Rugplay Username, or Cashout ID (for approve/deny)",
         amount="Amount (for balance/cashout/setstats)",
         channel="Channel (for logchannel/cashoutchannel)",
         session="Session cookie (for cookies)",
@@ -61,6 +61,9 @@ class Debug(commands.Cog):
         app_commands.Choice(name="Unban User", value="unban"),
         app_commands.Choice(name="Update Cookies", value="cookies"),
         app_commands.Choice(name="Force Cashout", value="cashout"),
+        app_commands.Choice(name="Cashout Approve", value="cashout_approve"),
+        app_commands.Choice(name="Cashout Deny", value="cashout_deny"),
+        app_commands.Choice(name="Cashout Pending", value="cashout_pending"),
         app_commands.Choice(name="Set Cashout Channel", value="cashoutchannel"),
         app_commands.Choice(name="Casino Stats", value="stats"),
         app_commands.Choice(name="Set Casino Stats", value="setstats"),
@@ -275,6 +278,38 @@ class Debug(commands.Cog):
                 # Refund on failure
                 await update_balance(int(discord_id), amount)
                 await interaction.followup.send(f"❌ | Transfer API failed! Balance refunded. Check cookies.", ephemeral=True)
+
+        elif cmd in ("cashout_approve", "cashout_deny"):
+            if target is None:
+                await interaction.response.send_message("❌ | Missing 'target' (Cashout ID number).", ephemeral=True)
+                return
+            try:
+                cashout_id = int(target.strip())
+            except ValueError:
+                await interaction.response.send_message("❌ | Target must be a cashout ID number (e.g. `5`).", ephemeral=True)
+                return
+            
+            await interaction.response.defer(ephemeral=True)
+            from cogs.cashout import process_cashout_action
+            action_type = "approve" if cmd == "cashout_approve" else "deny"
+            success, message = await process_cashout_action(self.bot, cashout_id, action_type)
+            await interaction.followup.send(message, ephemeral=True)
+
+        elif cmd == "cashout_pending":
+            from database import get_pending_cashouts
+            pending = await get_pending_cashouts()
+            if not pending:
+                await interaction.response.send_message("✅ | No pending cashout requests.", ephemeral=True)
+                return
+            lines = []
+            for row in pending:
+                cid, uid, rug_user, amt = row
+                lines.append(f"**#{cid}** — <@{uid}> → `{rug_user}` — **${amt:,}**")
+            desc = "\n".join(lines)
+            if len(desc) > 1900:
+                desc = desc[:1900] + "\n..."
+            embed = discord.Embed(title="⏳ Pending Cashouts", description=desc, color=discord.Color.orange())
+            await interaction.response.send_message(embed=embed, ephemeral=True)
 
         elif cmd == "cashoutchannel":
             if channel is None:

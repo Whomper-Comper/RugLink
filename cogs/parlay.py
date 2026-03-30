@@ -14,6 +14,14 @@ class ParlayCog(commands.Cog):
     parlay = app_commands.Group(name="parlay", description="Parlay betting commands")
 
     def get_leg_data(self, leg_val):
+        # Parlay leg multipliers match their standalone game multipliers.
+        # A 10% bonus is applied after compound multiplication.
+        #
+        # Per-leg EV (chance × mult):
+        #   Coins 0/3: 1/8 × 7.2 = 0.90   (10% edge)
+        #   Coins 1/2: 3/8 × 2.4 = 0.90   (10% edge)
+        #   Dice:    15/36 × 2.1 = 0.875  (12.5% edge)
+        #   Roulette: 18/38 × 2.0 = 0.947 (5.26% edge)
         if leg_val == "coin_0":
             return {"name": "🪙 Coins: 0 Heads", "mult": 7.2, "chance": 1/8}
         if leg_val == "coin_1":
@@ -45,9 +53,9 @@ class ParlayCog(commands.Cog):
         ]
 
     # ------ COMBO PARLAY ------
-    @parlay.command(name="combo", description="Link 2 to 3 bets together. Extra payout for hitting all!")
-    @app_commands.describe(amount="Amount to bet", leg1="First bet", leg2="Second bet", leg3="Third bet (optional)")
-    async def combo(self, interaction: discord.Interaction, amount: int, leg1: str, leg2: str, leg3: str = None):
+    @parlay.command(name="combo", description="Link 3 bets together. Extra payout for hitting all!")
+    @app_commands.describe(amount="Amount to bet", leg1="First bet", leg2="Second bet", leg3="Third bet")
+    async def combo(self, interaction: discord.Interaction, amount: int, leg1: str, leg2: str, leg3: str):
         from cogs.utils import acquire_game_lock
         if not await acquire_game_lock(interaction.user.id, interaction): return
         try:
@@ -55,9 +63,7 @@ class ParlayCog(commands.Cog):
             if not await process_bet(interaction, amount):
                 return
 
-            legs_data = [self.get_leg_data(leg1), self.get_leg_data(leg2)]
-            if leg3:
-                legs_data.append(self.get_leg_data(leg3))
+            legs_data = [self.get_leg_data(leg1), self.get_leg_data(leg2), self.get_leg_data(leg3)]
                 
             compound_mult = 1.0
             for data in legs_data:
@@ -68,14 +74,14 @@ class ParlayCog(commands.Cog):
                     return
                 compound_mult *= data["mult"]
             
-            # Combo parlay bonus (e.g., 10% extra multiplier)
-                compound_mult *= 1.10
-                compound_mult = round(compound_mult, 2)
-                potential_win = int(amount * compound_mult)
+            # 10% parlay bonus applied after compound multiplication
+            compound_mult *= 1.10
+            compound_mult = round(compound_mult, 2)
+            potential_win = int(amount * compound_mult)
             
-                embed = discord.Embed(title="🔗 Casino Combo Parlay", color=discord.Color.blue())
-                embed.set_author(name=f"{interaction.user.display_name} is playing", icon_url=interaction.user.display_avatar.url)
-                embed.description = f"**Wager:** `${amount:,}`\n**Potential Payout:** `${potential_win:,}` (`{compound_mult}x` with 10% Bonus!)\n\n"
+            embed = discord.Embed(title="🔗 Casino Combo Parlay", color=discord.Color.blue())
+            embed.set_author(name=f"{interaction.user.display_name} is playing", icon_url=interaction.user.display_avatar.url)
+            embed.description = f"**Wager:** `${amount:,}`\n**Potential Payout:** `${potential_win:,}` (`{compound_mult}x` with 10% Bonus!)\n\n"
         
             for i, data in enumerate(legs_data):
                 embed.description += f"**Leg {i+1}:** {data['name']} (Pending...)\n"
@@ -111,18 +117,19 @@ class ParlayCog(commands.Cog):
                 try: await interaction.edit_original_response(embed=embed)
                 except: pass
             
-                profit = potential_win - amount
-                await update_balance(interaction.user.id, potential_win)
+            # All legs won — payout
+            profit = potential_win - amount
+            await update_balance(interaction.user.id, potential_win)
             
-                embed.color = discord.Color.green()
-                embed.description += f"\n🎉 **Parlay CASHED!**\n💰 **Profit:** +${profit:,}"
+            embed.color = discord.Color.green()
+            embed.description += f"\n🎉 **Parlay CASHED!**\n💰 **Profit:** +${profit:,}"
             
-                view = PlayAgainView(self.combo.callback, self, interaction, amount, leg1, leg2, leg3)
-                try: await interaction.edit_original_response(embed=embed, view=view)
-                except: pass
+            view = PlayAgainView(self.combo.callback, self, interaction, amount, leg1, leg2, leg3)
+            try: await interaction.edit_original_response(embed=embed, view=view)
+            except: pass
             
-                await log_event(self.bot, f"{interaction.user.name} WON ${profit} from Combo Parlay! ({compound_mult}x)")
-                await record_game(interaction.user.id, amount, profit, True)
+            await log_event(self.bot, f"{interaction.user.name} WON ${profit} from Combo Parlay! ({compound_mult}x)")
+            await record_game(interaction.user.id, amount, profit, True)
         finally:
             from cogs.utils import release_game_lock
             release_game_lock(interaction.user.id)
@@ -136,14 +143,14 @@ class ParlayCog(commands.Cog):
 
     # ------ STREAK PARLAY ------
     @parlay.command(name="streak", description="Bet that a single game outcome will hit multiple times in a row!")
-    @app_commands.describe(amount="Amount to bet", game="The outcome to streak", count="Number of times (2-10)")
+    @app_commands.describe(amount="Amount to bet", game="The outcome to streak", count="Number of times (3-10)")
     async def streak(self, interaction: discord.Interaction, amount: int, game: str, count: int):
         from cogs.utils import acquire_game_lock
         if not await acquire_game_lock(interaction.user.id, interaction): return
         try:
             await interaction.response.defer()
-            if count < 2 or count > 10:
-                await interaction.followup.send("❌ | Streak count must be between 2 and 10.", ephemeral=True)
+            if count < 3 or count > 10:
+                await interaction.followup.send("❌ | Streak count must be between 3 and 10.", ephemeral=True)
                 return
                 
             data = self.get_leg_data(game)
@@ -154,7 +161,8 @@ class ParlayCog(commands.Cog):
             if not await process_bet(interaction, amount):
                 return
 
-            compound_mult = (data["mult"] ** count) * 1.10  # 10% bonus
+            # 10% parlay bonus applied after compound multiplication
+            compound_mult = (data["mult"] ** count) * 1.10
             compound_mult = round(compound_mult, 2)
             potential_win = int(amount * compound_mult)
             
@@ -176,7 +184,7 @@ class ParlayCog(commands.Cog):
                 embed.description = (
                     f"**Wager:** `${amount:,}`\n"
                     f"**Target:** {data['name']} hitting `{count}` times!\n"
-                    f"**Potential Payout:** `${potential_win:,}` (`{compound_mult}x`)\n\n"
+                    f"**Potential Payout:** `${potential_win:,}` (`{compound_mult}x` with 10% Bonus!)\n\n"
                     f"**Progress:** {i+1 if won else i} / {count} \n{p_str}"
                 )
             
@@ -195,18 +203,19 @@ class ParlayCog(commands.Cog):
                 try: await interaction.edit_original_response(embed=embed)
                 except: pass
 
-                profit = potential_win - amount
-                await update_balance(interaction.user.id, potential_win)
+            # All rounds won — payout
+            profit = potential_win - amount
+            await update_balance(interaction.user.id, potential_win)
             
-                embed.color = discord.Color.green()
-                embed.description += f"\n🎉 **STREAK COMPLETED!**\n💰 **Profit:** +${profit:,}"
+            embed.color = discord.Color.green()
+            embed.description += f"\n🎉 **STREAK COMPLETED!**\n💰 **Profit:** +${profit:,}"
             
-                view = PlayAgainView(self.streak.callback, self, interaction, amount, game, count)
-                try: await interaction.edit_original_response(embed=embed, view=view)
-                except: pass
+            view = PlayAgainView(self.streak.callback, self, interaction, amount, game, count)
+            try: await interaction.edit_original_response(embed=embed, view=view)
+            except: pass
             
-                await log_event(self.bot, f"{interaction.user.name} WON ${profit} from Streak Parlay! ({compound_mult}x)")
-                await record_game(interaction.user.id, amount, profit, True)
+            await log_event(self.bot, f"{interaction.user.name} WON ${profit} from Streak Parlay! ({compound_mult}x)")
+            await record_game(interaction.user.id, amount, profit, True)
         finally:
             from cogs.utils import release_game_lock
             release_game_lock(interaction.user.id)

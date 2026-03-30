@@ -59,6 +59,18 @@ async def init_db():
             )
         """)
         await db.execute("INSERT OR IGNORE INTO lotteries (id, is_active) VALUES (1, 0)")
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS cashout_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                rugplay_username TEXT NOT NULL,
+                amount INTEGER NOT NULL,
+                status TEXT DEFAULT 'pending',
+                message_id INTEGER DEFAULT NULL,
+                channel_id INTEGER DEFAULT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
         await db.commit()
 
 async def get_balance(user_id):
@@ -309,3 +321,53 @@ async def clear_all_tickets():
     async with aiosqlite.connect(DB_NAME, timeout=20.0) as db:
         await db.execute("DELETE FROM lottery_tickets")
         await db.commit()
+
+# ─── Cashout Functions ───
+
+async def create_cashout_request(user_id: int, rugplay_username: str, amount: int) -> int:
+    """Create a cashout request and return its ID."""
+    async with aiosqlite.connect(DB_NAME, timeout=20.0) as db:
+        cursor = await db.execute(
+            "INSERT INTO cashout_requests (user_id, rugplay_username, amount) VALUES (?, ?, ?)",
+            (user_id, rugplay_username, amount)
+        )
+        await db.commit()
+        return cursor.lastrowid
+
+async def get_cashout_request(cashout_id: int):
+    """Get a cashout request by ID. Returns dict or None."""
+    async with aiosqlite.connect(DB_NAME, timeout=20.0) as db:
+        async with db.execute(
+            "SELECT id, user_id, rugplay_username, amount, status, message_id, channel_id FROM cashout_requests WHERE id = ?",
+            (cashout_id,)
+        ) as cursor:
+            row = await cursor.fetchone()
+            if not row:
+                return None
+            return {
+                "id": row[0], "user_id": row[1], "rugplay_username": row[2],
+                "amount": row[3], "status": row[4], "message_id": row[5], "channel_id": row[6]
+            }
+
+async def update_cashout_status(cashout_id: int, status: str):
+    """Update cashout status to 'approved' or 'denied'."""
+    async with aiosqlite.connect(DB_NAME, timeout=20.0) as db:
+        await db.execute("UPDATE cashout_requests SET status = ? WHERE id = ?", (status, cashout_id))
+        await db.commit()
+
+async def update_cashout_message(cashout_id: int, message_id: int, channel_id: int):
+    """Store the message/channel ID for the cashout notification."""
+    async with aiosqlite.connect(DB_NAME, timeout=20.0) as db:
+        await db.execute(
+            "UPDATE cashout_requests SET message_id = ?, channel_id = ? WHERE id = ?",
+            (message_id, channel_id, cashout_id)
+        )
+        await db.commit()
+
+async def get_pending_cashouts():
+    """Get all pending cashout requests."""
+    async with aiosqlite.connect(DB_NAME, timeout=20.0) as db:
+        async with db.execute(
+            "SELECT id, user_id, rugplay_username, amount FROM cashout_requests WHERE status = 'pending' ORDER BY id"
+        ) as cursor:
+            return await cursor.fetchall()
