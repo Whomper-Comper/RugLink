@@ -199,20 +199,13 @@ class Cashout(commands.Cog):
         
         rugplay_username = user_data["rugplay_username"]
         
-        # Get cashout channel
-        config = get_config()
-        cashout_channel_id = config.get("cashout_channel_id")
+        # Get cashout webhook
+        webhook_url = os.getenv("CASHOUT_WEBHOOK_URL")
         
-        if not cashout_channel_id:
-            # Refund if no channel configured
+        if not webhook_url:
+            # Refund if no webhook configured
             await update_balance(interaction.user.id, amount)
-            await interaction.followup.send("❌ | Cashout channel not configured. Ask an admin to set it with `/admin cashoutchannel`.", ephemeral=True)
-            return
-        
-        cashout_channel = self.bot.get_channel(cashout_channel_id)
-        if not cashout_channel:
-            await update_balance(interaction.user.id, amount)
-            await interaction.followup.send("❌ | Could not find the cashout channel. Ask an admin to reconfigure.", ephemeral=True)
+            await interaction.followup.send("❌ | Cashout webhook not configured in .env.", ephemeral=True)
             return
         
         # Build the approval embed
@@ -230,12 +223,18 @@ class Cashout(commands.Cog):
         
         view = CashoutApprovalView(self.bot)
         
-        # Send to cashout channel and ping admin
-        await cashout_channel.send(
-            content=f"<@{ADMIN_ID}> — New cashout request!",
-            embed=embed,
-            view=view
-        )
+        # Send to cashout webhook and ping admin
+        try:
+            webhook = discord.Webhook.from_url(webhook_url, client=self.bot)
+            await webhook.send(
+                content=f"<@{ADMIN_ID}> — New cashout request!",
+                embed=embed,
+                view=view
+            )
+        except Exception as e:
+            await update_balance(interaction.user.id, amount)
+            await interaction.followup.send("❌ | Failed to send request to webhook.", ephemeral=True)
+            return
         
         await interaction.followup.send(
             f"✅ | Cashout request for **${amount}** submitted!\n"

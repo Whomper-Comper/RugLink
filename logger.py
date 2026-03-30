@@ -44,16 +44,14 @@ async def log_event(bot, message: str):
     # Save to file
     save_log(full_message)
     
-    # Attempt to send to discord channel if configured
-    config = get_config()
-    channel_id = config.get("log_channel_id")
-    if channel_id:
+    # Attempt to send to discord webhook if configured
+    webhook_url = os.getenv("LOG_WEBHOOK_URL")
+    if webhook_url:
         try:
-            channel = bot.get_channel(channel_id)
-            if channel:
-                await channel.send(f"📋 **Log Event:**\n```\n{full_message}\n```")
-            else:
-                # If channel is not cached, we can try to fetch it, but usually get_channel is fine.
-                pass
+            import aiohttp
+            import discord
+            async with aiohttp.ClientSession() as session:
+                webhook = discord.Webhook.from_url(webhook_url, session=session)
+                await webhook.send(f"📋 **Log Event:**\n```\n{full_message}\n```")
         except:
             pass
