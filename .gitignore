@@ -12,3 +12,7 @@ admin_logs.json
 linked_users.json
 requests_logs.json
 tracked_tx.json
+
+# Test files
+test_*.py
+run_test.py
