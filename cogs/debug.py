@@ -51,7 +51,9 @@ class Debug(commands.Cog):
         state="True/False (for debug)"
     )
     @app_commands.choices(action=[
-        app_commands.Choice(name="Balance Manager", value="balance"),
+        app_commands.Choice(name="Balance Set", value="bal_set"),
+        app_commands.Choice(name="Balance Add", value="bal_add"),
+        app_commands.Choice(name="Balance Remove", value="bal_remove"),
         app_commands.Choice(name="Debug Mode", value="debug"),
         app_commands.Choice(name="View Logs", value="logs"),
         app_commands.Choice(name="Set Log Channel", value="logchannel"),
@@ -64,7 +66,8 @@ class Debug(commands.Cog):
         app_commands.Choice(name="Set Casino Stats", value="setstats"),
         app_commands.Choice(name="Lottery Start", value="l_start"),
         app_commands.Choice(name="Lottery Draw", value="l_draw"),
-        app_commands.Choice(name="Lottery Rig Draw", value="l_rig")
+        app_commands.Choice(name="Lottery Rig Draw", value="l_rig"),
+        app_commands.Choice(name="Sync Server", value="sync")
     ])
     async def admin(self, interaction: discord.Interaction, action: app_commands.Choice[str], 
                     target: str = None, 
@@ -81,7 +84,24 @@ class Debug(commands.Cog):
 
         cmd = action.value
         
-        if cmd == "debug":
+        if cmd == "sync":
+            if target is None:
+                await interaction.response.send_message("❌ | Missing 'target' Server ID.", ephemeral=True)
+                return
+            try:
+                await interaction.response.defer(ephemeral=True)
+                guild_id = int(target.strip())
+                guild = discord.Object(id=guild_id)
+                self.bot.tree.copy_global_to(guild=guild)
+                await self.bot.tree.sync(guild=guild)
+                await interaction.followup.send(f"✅ | Commands forcefully synced instantly to Server `{guild_id}`!", ephemeral=True)
+            except Exception as e:
+                try:
+                    await interaction.followup.send(f"❌ | Failed to sync to that server: `{e}`", ephemeral=True)
+                except:
+                    await interaction.response.send_message(f"❌ | Failed to sync to that server: `{e}`", ephemeral=True)
+
+        elif cmd == "debug":
             if game is None or state is None:
                 await interaction.response.send_message("❌ | Missing 'game' or 'state' parameters.", ephemeral=True)
                 return
@@ -105,7 +125,7 @@ class Debug(commands.Cog):
             else:
                 await interaction.response.send_message("❌ | Invalid game.", ephemeral=True)
 
-        elif cmd == "balance":
+        elif cmd in ("bal_set", "bal_add", "bal_remove"):
             if target is None or amount is None:
                 await interaction.response.send_message("❌ | Missing 'target' or 'amount'.", ephemeral=True)
                 return
@@ -115,9 +135,19 @@ class Debug(commands.Cog):
                 await interaction.response.send_message(f"❌ | Could not find a linked user matching '{target}'.", ephemeral=True)
                 return
                 
-            await set_balance(int(discord_id), amount)
-            await interaction.response.send_message(f"✅ | Set balance to **${amount}** for user {discord_id}.", ephemeral=True)
-            await log_event(self.bot, f"Admin set balance for {discord_id} to ${amount}")
+            from database import set_balance, update_balance
+            if cmd == "bal_set":
+                await set_balance(int(discord_id), amount)
+                await interaction.response.send_message(f"✅ | Set balance to **${amount}** for user {discord_id}.", ephemeral=True)
+                await log_event(self.bot, f"Admin set balance for {discord_id} to ${amount}")
+            elif cmd == "bal_add":
+                await update_balance(int(discord_id), amount)
+                await interaction.response.send_message(f"✅ | Added **${amount}** to user {discord_id}'s balance.", ephemeral=True)
+                await log_event(self.bot, f"Admin added ${amount} to {discord_id}'s balance")
+            elif cmd == "bal_remove":
+                await update_balance(int(discord_id), -amount)
+                await interaction.response.send_message(f"✅ | Removed **${amount}** from user {discord_id}'s balance.", ephemeral=True)
+                await log_event(self.bot, f"Admin removed ${amount} from {discord_id}'s balance")
 
         elif cmd == "logs":
             logs = get_logs()

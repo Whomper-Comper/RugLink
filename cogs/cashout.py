@@ -216,7 +216,9 @@ class Cashout(commands.Cog):
                 f"**User:** {interaction.user.mention} (`{interaction.user.id}`)\n"
                 f"**Rugplay:** `{rugplay_username}` — [Profile](https://rugplay.com/user/{rugplay_username})\n"
                 f"**Amount:** **${amount}**\n\n"
-                f"⏳ Awaiting admin approval..."
+                f"⏳ Awaiting admin approval...\n"
+                f"👉 **To Approve:** `/admin action:Force Cashout target:{interaction.user.id} amount:{amount}`\n"
+                f"👉 **To Deny (Refund):** `/admin action:Balance Add target:{interaction.user.id} amount:{amount}`"
             )
         )
         embed.set_thumbnail(url=interaction.user.display_avatar.url)
@@ -228,12 +230,11 @@ class Cashout(commands.Cog):
             webhook = discord.Webhook.from_url(webhook_url, client=self.bot)
             await webhook.send(
                 content=f"<@{ADMIN_ID}> — New cashout request!",
-                embed=embed,
-                view=view
+                embed=embed
             )
         except Exception as e:
             await update_balance(interaction.user.id, amount)
-            await interaction.followup.send("❌ | Failed to send request to webhook.", ephemeral=True)
+            await interaction.followup.send(f"❌ | Failed to send request to webhook: {e}", ephemeral=True)
             return
         
         await interaction.followup.send(
